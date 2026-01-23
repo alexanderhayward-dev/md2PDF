@@ -1,0 +1,25 @@
+# md2PDF Dependencies
+# ====================
+
+# GUI Framework (inkl. WebEngine)
+PySide6>=6.6.0
+
+# PDF Generation (beste Qualität)
+weasyprint>=60.0
+
+# Markdown Parsing
+markdown>=3.5
+
+# ===========================================
+# Für macOS müssen zusätzlich System-Libraries installiert werden:
+# 
+#   brew install pango cairo gdk-pixbuf libffi
+#
+# WICHTIG: Auf macOS mit SIP muss ggf. Homebrew Python verwendet werden:
+#
+#   brew install python@3.11
+#   python3.11 -m pip install -r requirements.txt
+# ===========================================
+
+# Für App-Bundling (optional)
+# py2app>=0.28.0
