@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>md2PDF – Markdown to PDF Converter</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="header">
+            <div class="logo">
+                <div class="logo-icon">
+                    <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="4" y="2" width="24" height="28" rx="2" fill="#3b82f6"/>
+                        <path d="M8 8h10M8 12h16M8 16h16M8 20h12M8 24h8" stroke="white" stroke-width="2" stroke-linecap="round"/>
+                        <path d="M20 18l6 6m0-6l-6 6" stroke="#ef4444" stroke-width="2.5" stroke-linecap="round"/>
+                    </svg>
+                </div>
+                <span class="logo-text">md2PDF</span>
+                <span class="logo-subtitle">powered by hayONE</span>
+            </div>
+            <div class="header-actions">
+                <button class="btn btn-icon" id="newDoc" title="Neues Dokument">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                        <line x1="12" y1="18" x2="12" y2="12"/>
+                        <line x1="9" y1="15" x2="15" y2="15"/>
+                    </svg>
+                </button>
+                <button class="btn btn-icon" id="openFile" title="Datei öffnen">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                    </svg>
+                </button>
+                <input type="file" id="fileInput" accept=".md,.txt,.markdown" hidden>
+                <button class="btn btn-icon" id="saveFile" title="Als .md speichern">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+                        <polyline points="17 21 17 13 7 13 7 21"/>
+                        <polyline points="7 3 7 8 15 8"/>
+                    </svg>
+                </button>
+                <div class="divider"></div>
+                <button class="btn btn-primary" id="exportPdf">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                        <polyline points="7 10 12 15 17 10"/>
+                        <line x1="12" y1="15" x2="12" y2="3"/>
+                    </svg>
+                    PDF exportieren
+                </button>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Sidebar -->
+            <aside class="sidebar">
+                <div class="sidebar-section">
+                    <h3>Schriftart</h3>
+                    <select id="fontSelect" class="select">
+                        <option value="Georgia">Georgia</option>
+                        <option value="Times New Roman">Times New Roman</option>
+                        <option value="Palatino">Palatino</option>
+                        <option value="Helvetica Neue">Helvetica Neue</option>
+                        <option value="Arial">Arial</option>
+                    </select>
+                </div>
+                <div class="sidebar-section">
+                    <h3>Schriftgröße</h3>
+                    <div class="size-control">
+                        <input type="range" id="sizeSlider" min="9" max="14" value="11" class="slider">
+                        <span id="sizeValue" class="size-value">11pt</span>
+                    </div>
+                </div>
+                <div class="sidebar-section">
+                    <h3>Dateiname</h3>
+                    <input type="text" id="filename" class="input" value="document" placeholder="Dateiname">
+                </div>
+                <div class="sidebar-section sidebar-help">
+                    <h3>Markdown Hilfe</h3>
+                    <div class="help-items">
+                        <code># Überschrift 1</code>
+                        <code>## Überschrift 2</code>
+                        <code>**fett**</code>
+                        <code>*kursiv*</code>
+                        <code>- Liste</code>
+                        <code>[Link](url)</code>
+                        <code>`code`</code>
+                        <code>```code block```</code>
+                        <code>| Tabelle |</code>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Editor & Preview -->
+            <div class="workspace">
+                <div class="panel editor-panel">
+                    <div class="panel-header">
+                        <span class="panel-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                            </svg>
+                            Editor
+                        </span>
+                        <span class="char-count" id="charCount">0 Zeichen</span>
+                    </div>
+                    <textarea id="editor" class="editor" placeholder="Schreibe dein Markdown hier...
+
+# Beispiel Dokument
+
+Dies ist ein **fetter** Text und das ist *kursiv*.
+
+## Features
+
+- Punkt 1
+- Punkt 2
+- Punkt 3
+
+## Tabelle
+
+| Spalte A | Spalte B |
+|----------|----------|
+| Wert 1   | Wert 2   |
+| Wert 3   | Wert 4   |
+
+> Ein Zitat steht hier.
+
+```python
+print('Hello World!')
+```
+"></textarea>
+                </div>
+                <div class="panel preview-panel">
+                    <div class="panel-header">
+                        <span class="panel-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                                <circle cx="12" cy="12" r="3"/>
+                            </svg>
+                            Vorschau
+                        </span>
+                    </div>
+                    <div id="preview" class="preview"></div>
+                </div>
+            </div>
+        </main>
+
+        <!-- Toast Notification -->
+        <div id="toast" class="toast"></div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading" class="loading-overlay">
+        <div class="loading-spinner"></div>
+        <p>PDF wird generiert...</p>
+    </div>
+
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

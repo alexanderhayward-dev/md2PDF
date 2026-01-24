@@ -1,0 +1,11 @@
+# Docker ignore
+__pycache__
+*.pyc
+*.pyo
+.git
+.gitignore
+.env
+*.md
+!README.md
+.DS_Store
+*.log
