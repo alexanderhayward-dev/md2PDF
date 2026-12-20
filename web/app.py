@@ -16,7 +16,7 @@ import os
 import time
 from io import BytesIO
 
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import Flask, jsonify, render_template, request, send_file, send_from_directory
 
 from converter import SUPPORTED_LANGUAGES, PDFConfig, markdown_to_pdf, render_markdown
 
@@ -106,8 +106,14 @@ def index():
 def preview():
     """Generiert HTML-Vorschau aus Markdown."""
     data = _read_markdown_request()
-    body, _language, _title = render_markdown(data["markdown"], _parse_language(data.get("lang")))
-    return jsonify({"html": body})
+    body, language, _title = render_markdown(data["markdown"], _parse_language(data.get("lang")))
+    return jsonify({"html": body, "lang": language})
+
+
+@app.route("/pdf-style.css")
+def pdf_style():
+    """PDF-Stylesheet für die Web-Vorschau (eine Quelle für Vorschau und PDF)."""
+    return send_from_directory(app.root_path, "pdf_style.css", mimetype="text/css")
 
 
 @app.route("/export", methods=["POST"])

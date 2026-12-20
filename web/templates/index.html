@@ -4,9 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>md2PDF – Markdown to PDF Converter</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>">
 </head>
@@ -66,11 +63,10 @@
                 <div class="sidebar-section">
                     <h3>Schriftart</h3>
                     <select id="fontSelect" class="select">
-                        <option value="Georgia">Georgia</option>
-                        <option value="Times New Roman">Times New Roman</option>
-                        <option value="Palatino">Palatino</option>
-                        <option value="Helvetica Neue">Helvetica Neue</option>
-                        <option value="Arial">Arial</option>
+                        <!-- Werte = API-Werte; im PDF-Container werden sie durch diese Schriften ersetzt. -->
+                        <option value="Georgia">Serif (Noto Serif)</option>
+                        <option value="Times New Roman">Times (Liberation Serif)</option>
+                        <option value="Arial">Sans (Liberation Sans)</option>
                     </select>
                 </div>
                 <div class="sidebar-section">
@@ -149,7 +145,8 @@ print('Hello World!')
                             Vorschau
                         </span>
                     </div>
-                    <div id="preview" class="preview"></div>
+                    <!-- sandbox ohne allow-scripts: Roh-HTML aus dem Markdown kann hier nichts ausführen. -->
+                    <iframe id="preview" class="preview" sandbox title="Vorschau"></iframe>
                 </div>
             </div>
         </main>

@@ -107,6 +107,12 @@ Then rebuild the test stage and compare rendered PDFs old vs new (e.g. `pdftoppm
 
 ## Key Decisions
 
+**2026-12-20: Web UI cleanup (step 3 of modernization)**
+- Preview is a sandboxed iframe (no `allow-scripts`) styled with the real `pdf_style.css` (served at `/pdf-style.css`): raw HTML in Markdown can't run script, and the preview matches the PDF. Removed ~100 lines of hand-copied preview CSS.
+- No Google Fonts: system font stacks in the UI (GDPR). `tests/test_web_ui.py` fails on any external `src`/`href`.
+- Font menu reduced to Serif (Noto Serif) / Times (Liberation Serif) / Sans (Liberation Sans); before, Georgia≈Palatino and Helvetica≈Arial looked identical in the PDF.
+- Mac app frozen instead of unified (see Known Issues).
+
 **2026-12-20: CommonMark rendering (step 2 of modernization)**
 - Replaced Python-Markdown with markdown-it-py. Before, typical LLM Markdown rendered wrong: lists directly after a paragraph became running text with dashes, 2-space nested lists flattened, `- [ ]` tasks merged into ordered lists, no `~~strike~~`/footnotes/bare-URL links, and the executive-summary box showed raw Markdown. Verified with real TypeGod notes and SNOption profiles (before/after PDFs reviewed by the owner).
 - Executive summary and bibliography are now token rules on the parsed document (no longer triggered inside code blocks); the bibliography uses CSS classes instead of heading ids.
@@ -127,11 +133,11 @@ Then rebuild the test stage and compare rendered PDFs old vs new (e.g. `pdftoppm
 
 ## Known Issues / Roadmap
 
-Planned next (agreed order: harden → rendering quality → cleanup → features):
-1. Web preview injects server HTML via `innerHTML` (self-XSS only; same pipeline as the PDF since step 2).
-2. Web UI font menu: Georgia and Palatino both fall back to Noto Serif in the container.
-3. Web UI loads Google Fonts (GDPR concern in Germany).
-4. Mac app has its own diverging copy of `converter.py`/`pdf_style.css`.
+Modernization steps 1–3 (harden → rendering → cleanup) are done; next are new features.
+
+Deliberately left as is:
+- **Mac app** (repo root) is frozen: own copy of `converter.py`/`pdf_style.css` with the old Python-Markdown rendering. Sharing the web converter would require a py2app rebuild and new GitHub release, a risk to the linked download for little gain. Touch it only for a concrete Mac-app request.
+- Web UI fonts: the font menu offers only the three faces that differ in the container (values stay API-compatible; the API still accepts all five legacy names).
 
 ---
 

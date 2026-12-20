@@ -18,6 +18,12 @@
 
 ---
 
+> **md2PDF Web:** Neben der Mac-App gibt es einen Webdienst mit Editor und JSON-API
+> (Ordner [`web/`](web/), live unter [md2pdf.hayone.dev](https://md2pdf.hayone.dev)).
+> Technische Details, API und Deployment: [AGENTS.md](AGENTS.md).
+
+---
+
 ## ⬇️ Download
 
 **[📦 md2PDF.app herunterladen](../../releases/latest)** (macOS, Apple Silicon)

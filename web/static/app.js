@@ -49,32 +49,61 @@ function setLoading(show) {
     }
 }
 
-// Update preview
+// Preview
+// Die Vorschau ist ein sandboxed iframe (ohne allow-scripts) mit dem
+// PDF-Stylesheet: Roh-HTML aus dem Markdown kann nichts ausführen, und die
+// Darstellung entspricht dem späteren PDF.
+const PDF_STYLE_URL = new URL('/pdf-style.css', window.location.href).href;
+
+function previewDocument(bodyHtml, lang = 'de') {
+    const font = fontSelect.value;
+    const size = parseInt(sizeSlider.value, 10);
+    return `<!DOCTYPE html>
+<html lang="${lang}">
+<head>
+<meta charset="UTF-8">
+<link rel="stylesheet" href="${PDF_STYLE_URL}">
+<style>
+  body { margin: 28px 32px; font-family: "${font}", "Georgia", serif; font-size: ${size}pt; }
+  .placeholder { color: #999; font-style: italic; }
+</style>
+</head>
+<body>${bodyHtml}</body>
+</html>`;
+}
+
 async function updatePreview() {
     const markdown = editor.value;
-    
-    // Update char count
+
     charCount.textContent = `${markdown.length} Zeichen`;
-    
+
     if (!markdown.trim()) {
-        preview.innerHTML = '<p style="color: #999; font-style: italic;">Beginne zu schreiben, um die Vorschau zu sehen...</p>';
+        preview.srcdoc = previewDocument('<p class="placeholder">Beginne zu schreiben, um die Vorschau zu sehen...</p>');
         return;
     }
-    
+
     try {
         const response = await fetch('/preview', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-            },
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ markdown }),
         });
-        
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
-        preview.innerHTML = data.html;
+        preview.srcdoc = previewDocument(data.html, data.lang);
     } catch (error) {
         console.error('Preview error:', error);
     }
+}
+
+// Fehlermeldung aus einer Antwort lesen, auch wenn sie kein JSON ist
+// (z. B. eine HTML-Fehlerseite der Plattform bei 502).
+async function errorMessage(response) {
+    try {
+        const data = await response.json();
+        if (data && data.error) return data.error;
+    } catch (_) { /* kein JSON */ }
+    return `PDF-Export fehlgeschlagen (HTTP ${response.status})`;
 }
 
 // Export PDF
@@ -103,8 +132,7 @@ async function exportPdf() {
         });
         
         if (!response.ok) {
-            const errorData = await response.json();
-            throw new Error(errorData.error || 'PDF-Export fehlgeschlagen');
+            throw new Error(await errorMessage(response));
         }
         
         // Download the PDF
@@ -186,6 +214,8 @@ function updateSizeDisplay() {
 // Event listeners
 editor.addEventListener('input', debounce(updatePreview, 300));
 sizeSlider.addEventListener('input', updateSizeDisplay);
+sizeSlider.addEventListener('change', updatePreview);
+fontSelect.addEventListener('change', updatePreview);
 exportBtn.addEventListener('click', exportPdf);
 newDocBtn.addEventListener('click', newDocument);
 openFileBtn.addEventListener('click', () => fileInput.click());
