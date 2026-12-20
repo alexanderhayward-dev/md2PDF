@@ -153,6 +153,12 @@ pre {
     overflow-x: auto;
     line-height: 1.4;
     page-break-inside: avoid;
+    /* Lange Zeilen umbrechen statt am Seitenrand abschneiden; ohne Trennstriche
+       und ohne Blocksatz (beides würde Code verfälschen). */
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    hyphens: manual;
+    text-align: left;
 }
 
 pre code {
@@ -194,6 +200,29 @@ p.bibliography-entry {
     padding-left: 32pt;
     text-indent: -32pt;
     line-height: 1.5;
+}
+
+/* Bilder nie breiter als der Satzspiegel. */
+img {
+    max-width: 100%;
+    height: auto;
+}
+
+/* Tabellen/Codeblöcke länger als eine Seite: converter.py setzt die Klasse
+   im zweiten Durchgang. Dann wird zwischen Zeilen umbrochen; der Tabellenkopf
+   wiederholt sich auf jeder Seite. */
+table.md2pdf-breakable,
+pre.md2pdf-breakable {
+    page-break-inside: auto;
+}
+
+table.md2pdf-breakable tr {
+    page-break-inside: avoid;
+}
+
+pre.md2pdf-breakable {
+    orphans: 3;
+    widows: 3;
 }
 
 .executive-summary {

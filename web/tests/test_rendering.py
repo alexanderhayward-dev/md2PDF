@@ -104,7 +104,7 @@ def test_footnotes():
 
 def test_table_with_alignment():
     out = html("| A | B |\n|:--|--:|\n| 1 | 2 |\n")
-    assert "<table>" in out
+    assert "<table" in out
     assert 'style="text-align:right"' in out
 
 

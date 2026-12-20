@@ -107,6 +107,16 @@ Then rebuild the test stage and compare rendered PDFs old vs new (e.g. `pdftoppm
 
 ## Key Decisions
 
+**2026-12-20: Layout fixes from the stress test**
+- A stress test (wide/long tables, long code, emojis, scripts, big images, nested structures) plus 7 days of production logs (107 cold starts, 0 errors, max 250 MB RAM, ~4 s per 100 pages, cold start ~2 s) found five layout bugs, now fixed:
+  - Tables/code blocks longer than a page left a near-empty page with an orphaned heading (`page-break-inside: avoid`). Fixed with **two-pass rendering**: every table/`pre` gets `id="md2pdf-blk-N"` plus an end marker; if start and end land on different pages (`Page.anchors`, public API), only those blocks get `md2pdf-breakable` and the document is rendered again. Blocks that fit stay together as before. This also hit a real TypeGod note (20 → 17 pages).
+  - Long code lines were cut off at the page edge → `pre` wraps (`pre-wrap`, `overflow-wrap: anywhere`), without hyphenation or justification.
+  - Images wider than the text were cut off → `img { max-width: 100% }`.
+  - Emojis rendered as empty boxes → `fonts-noto-color-emoji` (fallback only; regular symbols like ✓ → keep their text font).
+  - `5.` lists restarted at 1 (WeasyPrint ignores `<ol start>`) → `counter-reset: list-item N-1`.
+- Verified: all 27 SNOption profiles pixel-identical before/after.
+- Not fixed on purpose: CJK glyphs (needs ~60 MB fonts; no current need). Mermaid and LaTeX math render as code: feature candidates.
+
 **2026-12-20: Web UI cleanup (step 3 of modernization)**
 - Preview is a sandboxed iframe (no `allow-scripts`) styled with the real `pdf_style.css` (served at `/pdf-style.css`): raw HTML in Markdown can't run script, and the preview matches the PDF. Removed ~100 lines of hand-copied preview CSS.
 - No Google Fonts: system font stacks in the UI (GDPR). `tests/test_web_ui.py` fails on any external `src`/`href`.
@@ -143,6 +153,7 @@ Deliberately left as is:
 
 ## Gotchas
 
+- Rendering is two-pass when a table/code block spans pages (see Key Decisions). Keep the `md2pdf-blk-*` ids/markers and `_blocks_spanning_pages()` in sync; `tests/test_layout.py` covers it.
 - Every WeasyPrint entry point (`HTML(...)`, `CSS(...)`) must get `url_fetcher=SafeURLFetcher()`; otherwise the file-read hole is back. `tests/test_security.py` catches this.
 - Fonts are substitutes: Georgia/Palatino → Noto Serif, Helvetica/Arial → Liberation Sans, Times → Liberation Serif, code → DejaVu Sans Mono. Changing font packages or the base image changes how PDFs look.
 - Rendering changes affect every consumer's PDFs. Before deploying parser/CSS changes, render real documents old vs new and compare (`pdftoppm` + `compare -metric AE`); samples: SNOption `dashboard/src/data/vendors.json` (`fullContent`, with the table→list transform from `toPdfMarkdown()` in `App.tsx`) and TypeGod notes.

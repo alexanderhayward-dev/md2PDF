@@ -17,7 +17,7 @@ import re
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, FrozenSet, List, Optional, Tuple
 
 from markdown_it import MarkdownIt
 from markdown_it.rules_core import StateCore
@@ -37,6 +37,9 @@ EXECUTIVE_SUMMARY_TITLES = {"executive summary"}
 BIBLIOGRAPHY_TITLES = {"literaturverzeichnis", "references", "bibliography"}
 
 _REFERENCE_START = re.compile(r"^\[\d+\]")
+# Marker für Tabellen/Codeblöcke: id="md2pdf-blk-<n>" am Block, "<n>-end" dahinter.
+_BLOCK_ANCHOR = re.compile(r"md2pdf-blk-(\d+)(-end)?")
+BREAKABLE_CLASS = "md2pdf-breakable"
 _CODE_SPANS = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.DOTALL)
 _WORDS = re.compile(r"[a-zäöüß]+")
 # Häufige Wörter, die (fast) nur in einer der beiden Sprachen vorkommen.
@@ -222,6 +225,59 @@ def _task_checkbox_rule(state: StateCore) -> None:
                 child.content = f'<span class="task-checkbox {state_class}"></span>'
 
 
+def _ordered_list_start_rule(state: StateCore) -> None:
+    """<ol start="5"> ignoriert WeasyPrint; der Zähler wird deshalb per CSS gesetzt."""
+    for token in state.tokens:
+        if token.type == "ordered_list_open":
+            start = token.attrGet("start")
+            if start is not None and str(start).isdigit() and int(start) != 1:
+                token.attrSet("style", f"counter-reset: list-item {int(start) - 1}")
+
+
+def _block_marker_rule(state: StateCore) -> None:
+    """Nummeriert Tabellen und Codeblöcke und setzt einen Endmarker dahinter.
+
+    Tabellen und Codeblöcke werden per CSS zusammengehalten (kein Seitenumbruch
+    mitten im Block). Ist ein Block länger als eine Seite, schiebt WeasyPrint
+    ihn trotzdem auf die nächste Seite und lässt eine fast leere Seite zurück.
+    markdown_to_pdf() erkennt solche Blöcke an den Markern (Start- und Endseite
+    verschieden) und setzt sie mit der Klasse md2pdf-breakable neu.
+    """
+    breakable = state.env.get("md2pdf_breakable", frozenset())
+    out: List[Token] = []
+    open_tables: List[int] = []
+    number = 0
+    for token in state.tokens:
+        out.append(token)
+        if token.type in ("table_open", "fence", "code_block"):
+            number += 1
+            token.meta["md2pdf_block"] = number
+            if token.type == "table_open":
+                open_tables.append(number)
+                token.attrSet("id", f"md2pdf-blk-{number}")
+                if number in breakable:
+                    token.attrJoin("class", BREAKABLE_CLASS)
+            else:
+                out.append(_html_block(f'<span id="md2pdf-blk-{number}-end"></span>\n'))
+        elif token.type == "table_close" and open_tables:
+            out.append(_html_block(f'<span id="md2pdf-blk-{open_tables.pop()}-end"></span>\n'))
+    state.tokens = out
+
+
+def _decorate_pre(render_rule):
+    """Renderer-Hülle für fence/code_block: id und ggf. Klasse an das <pre>."""
+    def rule(self, tokens, idx, options, env):
+        html_out = render_rule(tokens, idx, options, env)
+        number = tokens[idx].meta.get("md2pdf_block")
+        if number is None:
+            return html_out
+        attrs = f' id="md2pdf-blk-{number}"'
+        if number in env.get("md2pdf_breakable", frozenset()):
+            attrs += f' class="{BREAKABLE_CLASS}"'
+        return html_out.replace("<pre", f"<pre{attrs}", 1)
+    return rule
+
+
 @lru_cache(maxsize=None)
 def _parser(language: str) -> MarkdownIt:
     md = MarkdownIt("commonmark", {"html": True, "linkify": True, "typographer": True})
@@ -234,6 +290,10 @@ def _parser(language: str) -> MarkdownIt:
     md.core.ruler.push("bibliography", _bibliography_rule)
     md.core.ruler.push("typography", _typography_rule)
     md.core.ruler.push("task_checkbox", _task_checkbox_rule)
+    md.core.ruler.push("ordered_list_start", _ordered_list_start_rule)
+    md.core.ruler.push("block_markers", _block_marker_rule)
+    for name in ("fence", "code_block"):
+        md.add_render_rule(name, _decorate_pre(md.renderer.rules[name]))
     return md
 
 
@@ -246,11 +306,18 @@ def _first_h1(tokens: List[Token]) -> Optional[str]:
     return None
 
 
-def render_markdown(md_content: str, language: Optional[str] = None) -> Tuple[str, str, Optional[str]]:
-    """Markdown -> (HTML-Body, Sprache, Titel aus der ersten h1 oder None)."""
+def render_markdown(
+    md_content: str,
+    language: Optional[str] = None,
+    breakable: FrozenSet[int] = frozenset(),
+) -> Tuple[str, str, Optional[str]]:
+    """Markdown -> (HTML-Body, Sprache, Titel aus der ersten h1 oder None).
+
+    breakable: Nummern der Tabellen/Codeblöcke, die umbrechen dürfen.
+    """
     language = language if language in SUPPORTED_LANGUAGES else detect_language(md_content)
     parser = _parser(language)
-    env: dict = {}
+    env: dict = {"md2pdf_breakable": breakable}
     tokens = parser.parse(md_content, env)
     body = parser.renderer.render(tokens, parser.options, env)
     return body, language, _first_h1(tokens)
@@ -297,11 +364,7 @@ def markdown_to_pdf(
     from url_fetcher import SafeURLFetcher
 
     config = config or PDFConfig()
-    body, language, h1_title = render_markdown(md_content, config.language)
-    title = title or h1_title or "Document"
     fetcher = SafeURLFetcher()
-
-    html_content = _build_html(body, title, language, config)
 
     stylesheets = []
 
@@ -315,5 +378,31 @@ def markdown_to_pdf(
     if extra_css:
         stylesheets.append(CSS(string=extra_css, url_fetcher=fetcher))
 
-    html_doc = HTML(string=html_content, url_fetcher=fetcher)
-    return html_doc.write_pdf(stylesheets=stylesheets if stylesheets else None)
+    def render(breakable: FrozenSet[int]):
+        body, language, h1_title = render_markdown(md_content, config.language, breakable)
+        html_content = _build_html(body, title or h1_title or "Document", language, config)
+        html_doc = HTML(string=html_content, url_fetcher=fetcher)
+        return html_doc.render(stylesheets=stylesheets or None)
+
+    document = render(frozenset())
+    spanning = _blocks_spanning_pages(document)
+    if spanning:
+        document = render(frozenset(spanning))
+    return document.write_pdf()
+
+
+def _blocks_spanning_pages(document) -> set:
+    """Nummern der Tabellen/Codeblöcke, deren Start- und Endmarker auf
+    verschiedenen Seiten liegen."""
+    start_page, end_page = {}, {}
+    for page_number, page in enumerate(document.pages):
+        for name in page.anchors:
+            match = _BLOCK_ANCHOR.fullmatch(name)
+            if not match:
+                continue
+            block = int(match.group(1))
+            if match.group(2):
+                end_page.setdefault(block, page_number)
+            else:
+                start_page.setdefault(block, page_number)
+    return {block for block, page in start_page.items() if end_page.get(block, page) != page}

@@ -15,7 +15,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # WeasyPrint braucht Pango (Textsatz) und HarfBuzz-Subset (Schrift-Einbettung).
 # Schriften: Liberation = Ersatz für Arial/Helvetica/Times, Noto = Ersatz für
-# Georgia/Palatino, DejaVu Sans Mono = Codeblöcke. Ein Wechsel ändert das PDF-Aussehen.
+# Georgia/Palatino, DejaVu Sans Mono = Codeblöcke, Noto Color Emoji = Emojis
+# (nur Ersatz für fehlende Zeichen). Ein Wechsel ändert das PDF-Aussehen.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libpango-1.0-0 \
         libpangoft2-1.0-0 \
@@ -23,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         fonts-liberation \
         fonts-dejavu-core \
         fonts-noto-core \
+        fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
