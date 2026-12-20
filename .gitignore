@@ -29,3 +29,6 @@ env/
 *.log
 *.tmp
 *.zip
+
+# Tests
+.pytest_cache/

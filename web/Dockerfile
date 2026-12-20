@@ -1,42 +1,57 @@
-# md2PDF Web - Docker Image
-# Optimiert für Railway.app Deployment
+# md2PDF Web - Docker Image (Railway)
+#
+# Stages:
+#   base    - System-Bibliotheken für WeasyPrint + Python-Pakete
+#   test    - führt beim Bauen die Tests aus:  docker build --target test .
+#   runtime - Production-Image (letzte Stage, die Railway baut)
 
-FROM python:3.11-slim-bookworm
+FROM python:3.13-slim-bookworm AS base
 
-# System-Abhängigkeiten für WeasyPrint + curl für Healthcheck
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_ROOT_USER_ACTION=ignore
+
+# WeasyPrint braucht Pango (Textsatz) und HarfBuzz-Subset (Schrift-Einbettung).
+# Schriften: Liberation = Ersatz für Arial/Helvetica/Times, Noto = Ersatz für
+# Georgia/Palatino, DejaVu Sans Mono = Codeblöcke. Ein Wechsel ändert das PDF-Aussehen.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    libpango-1.0-0 \
-    libpangocairo-1.0-0 \
-    libpangoft2-1.0-0 \
-    libharfbuzz0b \
-    libfribidi0 \
-    libgdk-pixbuf2.0-0 \
-    libffi-dev \
-    libcairo2 \
-    shared-mime-info \
-    fonts-liberation \
-    fonts-dejavu-core \
-    fonts-noto-core \
-    && apt-get clean \
+        libpango-1.0-0 \
+        libpangoft2-1.0-0 \
+        libharfbuzz-subset0 \
+        fonts-liberation \
+        fonts-dejavu-core \
+        fonts-noto-core \
     && rm -rf /var/lib/apt/lists/*
 
-# Arbeitsverzeichnis
 WORKDIR /app
-
-# Python Dependencies zuerst (für Cache)
 COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+RUN pip install -r requirements.txt
 
-# App-Code kopieren
+
+FROM base AS test
+COPY requirements-dev.txt .
+RUN pip install -r requirements-dev.txt
 COPY . .
+RUN python -m pytest -q
 
-# Port
+
+FROM base AS runtime
+
+RUN useradd --create-home --uid 10001 app
+
+# Nur was zur Laufzeit gebraucht wird (keine Tests, keine Doku).
+COPY app.py converter.py url_fetcher.py pdf_style.css ./
+COPY templates ./templates
+COPY static ./static
+
+USER app
+
 ENV PORT=8080
 EXPOSE 8080
 
 # Gunicorn: 1 Worker reicht für Einzelnutzung/sporadische Last; weniger RAM als 2 Worker.
 # 2 Threads: parallele kleine Requests (z. B. /health während längerem /export).
 # max-requests: Worker nach vielen PDF-Läufen neu starten (WeasyPrint kann Speicher halten).
-CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 120 --max-requests 200 --max-requests-jitter 50 app:app"]
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 120 --max-requests 200 --max-requests-jitter 50 app:app"]

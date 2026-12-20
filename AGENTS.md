@@ -1,0 +1,138 @@
+# AGENTS.md
+
+Single source of truth for product context, decisions and deployment state.
+Read by AI agents working in this repo; update it after significant changes.
+
+---
+
+## Product
+
+**md2PDF** turns Markdown into well-typeset PDFs. Single operator (the owner). Two independent parts live in this repo:
+
+| Part | Folder | Status |
+|------|--------|--------|
+| **md2PDF Web**: Flask service with JSON API + small web editor | `web/` | **Production-critical.** Other tools of the owner call its API. |
+| **md2PDF for Mac**: PySide6 desktop app, built with py2app | repo root (`app.py`, `converter.py`, `setup.py`) | Low priority, not used by the owner anymore, but **must stay downloadable**: the hayONE website links to the GitHub release page. Do not delete or break it. |
+
+The web editor UI at `/` is rarely used; nearly all traffic is API calls from other tools.
+
+---
+
+## API Consumers (do not break)
+
+| Consumer | Code | Sends |
+|----------|------|-------|
+| TypeGodWeb (Vercel) | `~/Projects/TypeGodMD/TypeGodWeb/src/app/api/convert/md-to-pdf/route.ts`, env `MD2PDF_API_URL` | `{ "markdown" }` |
+| SNOption dashboard (Vercel) | `~/Projects/SNOption/dashboard/api/md-to-pdf.js`, falls back to `https://md2pdf.hayone.dev` | `{ "markdown", "filename" }`, forwards `Content-Disposition` |
+
+Both proxy server-side because the service sends no CORS headers. Neither sends auth.
+
+**Contract:**
+- `POST /export`, JSON `{ markdown: string, filename?: string, font?: string, size?: int }` → `200 application/pdf`, attachment `<filename>.pdf`. Missing or empty `markdown` → empty PDF (200), not an error.
+- `GET /health` → `200 {"status": "ok"}` (Railway healthcheck).
+- Domain `md2pdf.hayone.dev`.
+
+Change only additively (new routes, new optional fields). `web/tests/test_contract.py` encodes this contract; it must stay green. Adding auth would break both consumers: coordinate first.
+
+---
+
+## Services & Deployment
+
+| What | Value |
+|------|-------|
+| Platform | Railway, workspace "AlexHay's Projects" |
+| Project / service / env | `md2PDF` / `md2PDF` / `production` (region EU West) |
+| Public URL | https://md2pdf.hayone.dev (also `md2pdf-production-fc46.up.railway.app`) |
+| Project ID | `203742c5-9cc5-49c8-a211-0662701a21a6` |
+| Service ID | `74569f83-ee2d-4270-afa7-5198ce79b300` |
+| Environment ID | `0e7dd878-64de-4084-9d87-e028ba68e306` |
+| Serverless sleep | on: first request after idle has a cold start of a few seconds |
+
+**Railway is not connected to GitHub.** Pushing changes nothing in production. Deploys are CLI uploads of `web/`, done by the agent:
+
+```bash
+cd web
+docker build --target test -t md2pdf-test .   # runs the test suite; must pass
+railway up --ci -m "<what changed>"            # upload + build + deploy, waits for result
+curl -s https://md2pdf.hayone.dev/health
+railway logs --deployment <id>                  # check startup + first requests
+```
+
+**Service settings live in Railway, not in files.** `railway.toml`/`railway.json` were Config as Code, which Railway stopped reading after 2026-12-01 (the service was auto-migrated on 2026-12-20 and lost its healthcheck). The settings are now set directly on the service instance:
+
+| Setting | Value |
+|---------|-------|
+| `dockerfilePath` | `Dockerfile` (builder shows `RAILPACK`; a set Dockerfile path makes Railway build the Dockerfile) |
+| `healthcheckPath` / type / timeout | `/health` / HTTP / 120 s |
+| `restartPolicyType` / max retries | `ON_FAILURE` / 10 |
+
+Read or change them with the GraphQL API (`railway api`):
+
+```bash
+railway api 'query($e:String!,$s:String!){ serviceInstance(environmentId:$e, serviceId:$s){ builder dockerfilePath healthcheckPath healthcheckTimeout restartPolicyType } }' \
+  --var e=0e7dd878-64de-4084-9d87-e028ba68e306 --var s=74569f83-ee2d-4270-afa7-5198ce79b300
+```
+
+Railway's new Infrastructure as Code (`.railway/railway.ts`, `railway config …`) was evaluated and not adopted: `railway config init` produced a generic template (wrong service name, Node env) instead of importing the service, and it needs a Node SDK in this Python repo.
+
+**Rollback:** `railway deployment list` to find the last good deployment ID, then
+`railway api 'mutation($id:String!){ deploymentRollback(id:$id) }' --var id=<deployment-id>`.
+
+---
+
+## Technical Setup
+
+`web/` layout:
+- `app.py`: Flask routes, request validation, logging
+- `converter.py`: Markdown → HTML → PDF (Python-Markdown + WeasyPrint)
+- `url_fetcher.py`: `SafeURLFetcher`, the only way WeasyPrint may load external resources
+- `pdf_style.css`: PDF layout; `templates/`, `static/`: web editor
+- `tests/`: pytest (contract, validation, security)
+- `Dockerfile`: stages `base` → `test` (runs pytest during build) → `runtime` (non-root, last stage, what Railway builds)
+
+**Run tests:** `docker build --target test -t md2pdf-test web` (from repo root). Docker is the reference environment: fonts and system libraries match production. WeasyPrint is not installed on the host.
+
+**Run locally:** `docker build -t md2pdf web && docker run --rm -p 8080:8080 md2pdf`
+
+**Updating dependencies:** direct deps are in `web/requirements.in`; `web/requirements.txt` holds exact pins incl. sub-dependencies. To update, resolve in the base image and replace the pins:
+
+```bash
+docker run --rm -v "$PWD/web/requirements.in:/r.in:ro" python:3.13-slim-bookworm \
+  sh -c "pip install -q -r /r.in && pip freeze"
+```
+
+Then rebuild the test stage and compare rendered PDFs old vs new (e.g. `pdftoppm` + `compare -metric AE`) before deploying: a WeasyPrint update can change layout.
+
+---
+
+## Key Decisions
+
+**2026-12-20: Hardening pass (step 1 of modernization)**
+- Fixed arbitrary file read / SSRF: Markdown allows raw HTML, and WeasyPrint's default fetcher loaded `file://` and internal URLs, so `<a rel="attachment" href="file:///etc/passwd">` embedded server files in the PDF. `SafeURLFetcher` now allows only `data:` and `http(s)` to public IPs, validated at connect time and on every redirect, with size (10 MB), count (50) and timeout (10 s) limits. Public images still render.
+- `font` is whitelisted and `size` clamped to an int (6–24): both were interpolated into CSS unchecked (CSS injection → SSRF).
+- Bad requests return 400 JSON; internal errors return a generic 500 and are logged with traceback; 413 is JSON.
+- Pinned all dependencies; Python 3.11 → 3.13; image runs as non-root; dropped unused system packages (curl, cairo, gdk-pixbuf, libffi-dev). Rendered PDFs verified pixel-identical to the previous image.
+- Raw HTML in Markdown stays allowed (consumers may rely on it); the fetcher is the security boundary.
+
+**2026-04-17: Gunicorn 1 worker, 2 threads, max-requests 200** to reduce RAM on sporadic single-user load.
+
+---
+
+## Known Issues / Roadmap
+
+Planned next (agreed order: harden → rendering quality → cleanup → features):
+1. **Rendering quality:** Python-Markdown is not CommonMark/GFM. Lists directly after a paragraph, 2-space nested lists, task lists and `~~strike~~` render wrong, and `smarty` produces English quotes in German text. Typical LLM-generated Markdown is affected. A parser switch (e.g. markdown-it-py) changes PDF output for consumers: show before/after PDFs to the owner first.
+2. Web preview uses a different pipeline than the PDF and injects server HTML via `innerHTML` (self-XSS only).
+3. Executive-summary/bibliography regexes also match inside code blocks.
+4. Web UI font menu: Georgia and Palatino both fall back to Noto Serif in the container.
+5. Web UI loads Google Fonts (GDPR concern in Germany).
+6. Mac app has its own diverging copy of `converter.py`/`pdf_style.css`.
+
+---
+
+## Gotchas
+
+- Every WeasyPrint entry point (`HTML(...)`, `CSS(...)`) must get `url_fetcher=SafeURLFetcher()`; otherwise the file-read hole is back. `tests/test_security.py` catches this.
+- Fonts are substitutes: Georgia/Palatino → Noto Serif, Helvetica/Arial → Liberation Sans, Times → Liberation Serif, code → DejaVu Sans Mono. Changing font packages or the base image changes how PDFs look.
+- Blocked resources only log a WeasyPrint `ERROR` line and are left out; rendering continues.
+- `railway up` must run from `web/` (that directory is linked; the repo root is not).

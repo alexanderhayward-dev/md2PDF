@@ -1,0 +1,6 @@
+# Direkte Abhängigkeiten. Die festgelegten Versionen stehen in requirements.txt.
+# Aktualisieren: siehe AGENTS.md, Abschnitt "Updating dependencies".
+flask
+gunicorn
+markdown
+weasyprint
