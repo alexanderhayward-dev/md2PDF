@@ -1,32 +1,72 @@
 """
 md2PDF Web Converter
 ====================
-Angepasste Version für die Web-Anwendung.
+Markdown -> HTML -> PDF.
+
+Markdown wird nach CommonMark + GitHub-Erweiterungen gelesen (markdown-it-py):
+Tabellen, Aufgabenlisten, Durchstreichen, Fußnoten, automatische Links.
+Raw-HTML bleibt erlaubt; was davon nachgeladen wird, kontrolliert der
+SafeURLFetcher (url_fetcher.py).
+
+Dieselbe Funktion render_markdown() liefert das HTML für die Web-Vorschau und
+für das PDF.
 """
 
 import html
 import re
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
-from typing import Optional, Dict
+from typing import Dict, List, Optional, Tuple
 
-import markdown
+from markdown_it import MarkdownIt
+from markdown_it.rules_core import StateCore
+from markdown_it.token import Token
+from mdit_py_plugins.anchors import anchors_plugin
+from mdit_py_plugins.footnote import footnote_plugin
+from mdit_py_plugins.tasklists import tasklists_plugin
+
+SUPPORTED_LANGUAGES = ("de", "en")
+DEFAULT_LANGUAGE = "de"
+
+# Typografische Anführungszeichen: doppelt öffnend/schließend, einfach öffnend/schließend.
+QUOTES = {"de": "„“‚‘", "en": "“”‘’"}
+
+# Überschriften (h2, Groß-/Kleinschreibung egal), die eine Sonderformatierung auslösen.
+EXECUTIVE_SUMMARY_TITLES = {"executive summary"}
+BIBLIOGRAPHY_TITLES = {"literaturverzeichnis", "references", "bibliography"}
+
+_REFERENCE_START = re.compile(r"^\[\d+\]")
+_CODE_SPANS = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.DOTALL)
+_WORDS = re.compile(r"[a-zäöüß]+")
+# Häufige Wörter, die (fast) nur in einer der beiden Sprachen vorkommen.
+_DE_WORDS = frozenset(
+    "der die das und ist nicht mit für auf ein eine einen zu von dem den des sich "
+    "auch im werden wird wir sie es oder bei nach wie aus sind über noch nur kann".split()
+)
+_EN_WORDS = frozenset(
+    "the and is are of to for with that this be on not it as by or from we you "
+    "at which can has have will was were their there".split()
+)
 
 
 class PDFConfig:
-    """Konfiguration für die PDF-Generierung."""
-    
+    """Konfiguration für die PDF-Generierung.
+
+    language=None: Sprache wird aus dem Text erkannt (siehe detect_language).
+    """
+
     def __init__(
         self,
-        language: str = "de",
+        language: Optional[str] = None,
         show_date: bool = False,
         show_branding: bool = False,
     ):
         self.language = language
         self.show_date = show_date
         self.show_branding = show_branding
-    
-    def get_months(self) -> Dict[int, str]:
+
+    def get_months(self, language: str) -> Dict[int, str]:
         german = {
             1: "Januar", 2: "Februar", 3: "März", 4: "April",
             5: "Mai", 6: "Juni", 7: "Juli", 8: "August",
@@ -37,95 +77,202 @@ class PDFConfig:
             5: "May", 6: "June", 7: "July", 8: "August",
             9: "September", 10: "October", 11: "November", 12: "December"
         }
-        return german if self.language == "de" else english
-    
-    def format_date(self, dt: Optional[datetime] = None) -> str:
+        return german if language == "de" else english
+
+    def format_date(self, language: str, dt: Optional[datetime] = None) -> str:
         dt = dt or datetime.now()
-        months = self.get_months()
-        if self.language == "de":
+        months = self.get_months(language)
+        if language == "de":
             return f"{dt.day}. {months[dt.month]} {dt.year}"
         return f"{months[dt.month]} {dt.day}, {dt.year}"
 
 
-def _wrap_executive_summary(md_content: str) -> str:
-    pattern = r'(## Executive Summary\s*\n)(.*?)((?=\n---|\n## ))'
-    
-    def wrapper(match):
-        header = match.group(1)
-        content = match.group(2)
-        return f'{header}<div class="executive-summary">\n\n{content}\n\n</div>\n'
-    
-    return re.sub(pattern, wrapper, md_content, flags=re.DOTALL | re.IGNORECASE)
+def detect_language(md_content: str) -> str:
+    """'en' bei klar englischem Text, sonst 'de' (Hauptsprache der Nutzer)."""
+    words = _WORDS.findall(_CODE_SPANS.sub(" ", md_content).lower())
+    de = sum(word in _DE_WORDS for word in words)
+    en = sum(word in _EN_WORDS for word in words)
+    return "en" if en >= 5 and en > de * 1.5 else "de"
 
 
-def _format_bibliography(md_content: str) -> str:
-    patterns = [
-        r'(## Literaturverzeichnis\s*\n)(.*?)$',
-        r'(## References\s*\n)(.*?)$',
-        r'(## Bibliography\s*\n)(.*?)$',
-    ]
-    
-    def format_reference(line: str) -> str:
-        url_pattern = r'(https?://[^\s]+)'
-        def make_link(match):
-            url = match.group(1)
-            clean_url = url.rstrip('.,;:')
-            trailing = url[len(clean_url):]
-            return f'<{clean_url}>{trailing}'
-        return re.sub(url_pattern, make_link, line)
-    
-    def formatter(match):
-        header = match.group(1)
-        content = match.group(2)
-        lines = content.split('\n')
-        formatted_lines = []
-        for line in lines:
-            line = line.strip()
-            if line and re.match(r'^\[\d+\]', line):
-                formatted_line = format_reference(line)
-                formatted_lines.append(f'\n{formatted_line}\n')
-            elif line:
-                formatted_lines.append(line)
-        return f'{header}\n' + '\n'.join(formatted_lines)
-    
-    for pattern in patterns:
-        md_content = re.sub(pattern, formatter, md_content, flags=re.DOTALL | re.IGNORECASE)
-    
-    return md_content
+# --- Eigene Regeln für den Token-Strom ----------------------------------------
+
+def _html_block(content: str) -> Token:
+    token = Token("html_block", "", 0)
+    token.content = content
+    return token
 
 
-def _extract_title(md_content: str, fallback: str = "Document") -> str:
-    h1_match = re.search(r'^#\s+(.+)$', md_content, re.MULTILINE)
-    if h1_match:
-        return h1_match.group(1).strip()
-    return fallback
+def _heading_title(tokens: List[Token], index: int) -> str:
+    return tokens[index + 1].content.strip().lower()
 
 
-def _build_html(md_content: str, title: str, config: PDFConfig) -> str:
-    md_content = _wrap_executive_summary(md_content)
-    md_content = _format_bibliography(md_content)
-    
-    md_converter = markdown.Markdown(
-        extensions=['tables', 'fenced_code', 'toc', 'smarty', 'md_in_html']
+def _is_h2(tokens: List[Token], index: int, titles: set) -> bool:
+    token = tokens[index]
+    return (
+        token.type == "heading_open" and token.tag == "h2" and token.level == 0
+        and _heading_title(tokens, index) in titles
     )
-    html_body = md_converter.convert(md_content)
-    
+
+
+def _ends_section(token: Token) -> bool:
+    return token.level == 0 and (
+        token.type == "hr" or (token.type == "heading_open" and token.tag in ("h1", "h2"))
+    )
+
+
+def _executive_summary_rule(state: StateCore) -> None:
+    """Umschließt den Abschnitt unter '## Executive Summary' mit einer Box.
+
+    Der Abschnitt endet an der nächsten Trennlinie (---) oder h1/h2.
+    """
+    tokens, out, i = state.tokens, [], 0
+    while i < len(tokens):
+        if _is_h2(tokens, i, EXECUTIVE_SUMMARY_TITLES):
+            out.extend(tokens[i:i + 3])  # heading_open, inline, heading_close
+            i += 3
+            out.append(_html_block('<div class="executive-summary">\n'))
+            while i < len(tokens) and not _ends_section(tokens[i]):
+                out.append(tokens[i])
+                i += 1
+            out.append(_html_block("</div>\n"))
+            continue
+        out.append(tokens[i])
+        i += 1
+    state.tokens = out
+
+
+def _split_reference_lines(inline: Token) -> List[List[Token]]:
+    """Teilt einen Absatz an Zeilenumbrüchen, nach denen '[n]' beginnt."""
+    groups: List[List[Token]] = [[]]
+    children = inline.children or []
+    for index, child in enumerate(children):
+        following = children[index + 1] if index + 1 < len(children) else None
+        if (
+            child.type == "softbreak" and following is not None
+            and following.type == "text" and _REFERENCE_START.match(following.content)
+        ):
+            groups.append([])
+            continue
+        groups[-1].append(child)
+    return [group for group in groups if group]
+
+
+def _bibliography_rule(state: StateCore) -> None:
+    """Ab '## Literaturverzeichnis' / References / Bibliography bis Dokumentende:
+    jeder Eintrag '[n] …' wird ein eigener Absatz mit hängendem Einzug (CSS).
+    """
+    tokens, out, i, active = state.tokens, [], 0, False
+    while i < len(tokens):
+        token = tokens[i]
+        if _is_h2(tokens, i, BIBLIOGRAPHY_TITLES):
+            active = True
+            token.attrJoin("class", "bibliography-heading")
+        if active and token.type == "paragraph_open" and token.level == 0:
+            inline, close = tokens[i + 1], tokens[i + 2]
+            for group in _split_reference_lines(inline):
+                p_open = Token("paragraph_open", "p", 1)
+                p_open.attrJoin("class", "bibliography-entry")
+                p_open.map, p_open.block = token.map, True
+                new_inline = Token("inline", "", 0)
+                new_inline.children = group
+                new_inline.content = "".join(child.content for child in group)
+                p_close = Token("paragraph_close", "p", -1)
+                p_close.block = True
+                out.extend([p_open, new_inline, p_close])
+            i += 3
+            continue
+        out.append(token)
+        i += 1
+    state.tokens = out
+
+
+_TYPOGRAPHY = (("---", "\u2014"), ("--", "\u2013"), ("...", "\u2026"))
+
+
+def _typography_rule(state: StateCore) -> None:
+    """--- -> Geviertstrich, -- -> Halbgeviertstrich, ... -> Auslassung.
+
+    Wie zuvor die smarty-Erweiterung, aber ohne (c)/(tm)-Ersetzungen.
+    Code und automatisch verlinkte URLs bleiben unverändert.
+    """
+    for block in state.tokens:
+        if block.type != "inline" or not block.children:
+            continue
+        link_depth = 0
+        for child in block.children:
+            if child.type == "link_open" and child.markup in ("linkify", "autolink"):
+                link_depth += 1
+            elif child.type == "link_close" and link_depth:
+                link_depth -= 1
+            elif child.type == "text" and not link_depth:
+                for old, new in _TYPOGRAPHY:
+                    child.content = child.content.replace(old, new)
+
+
+_CHECKBOX = re.compile(r'<input class="task-list-item-checkbox"(?P<checked> checked="checked")?[^>]*>')
+
+
+def _task_checkbox_rule(state: StateCore) -> None:
+    """Ersetzt die <input>-Checkboxen durch gestaltbare Elemente (PDF hat keine Formulare)."""
+    for block in state.tokens:
+        for child in (block.children or []) if block.type == "inline" else []:
+            if child.type == "html_inline" and (match := _CHECKBOX.match(child.content)):
+                state_class = "checked" if match.group("checked") else "open"
+                child.content = f'<span class="task-checkbox {state_class}"></span>'
+
+
+@lru_cache(maxsize=None)
+def _parser(language: str) -> MarkdownIt:
+    md = MarkdownIt("commonmark", {"html": True, "linkify": True, "typographer": True})
+    md.options["quotes"] = QUOTES[language]
+    md.enable(["table", "strikethrough", "linkify", "smartquotes"])
+    md.use(tasklists_plugin)
+    md.use(footnote_plugin)
+    md.use(anchors_plugin, max_level=6)
+    md.core.ruler.after("block", "executive_summary", _executive_summary_rule)
+    md.core.ruler.push("bibliography", _bibliography_rule)
+    md.core.ruler.push("typography", _typography_rule)
+    md.core.ruler.push("task_checkbox", _task_checkbox_rule)
+    return md
+
+
+def _first_h1(tokens: List[Token]) -> Optional[str]:
+    for index, token in enumerate(tokens):
+        if token.type == "heading_open" and token.tag == "h1":
+            children = tokens[index + 1].children or []
+            text = "".join(c.content for c in children if c.type in ("text", "code_inline"))
+            return text.strip() or None
+    return None
+
+
+def render_markdown(md_content: str, language: Optional[str] = None) -> Tuple[str, str, Optional[str]]:
+    """Markdown -> (HTML-Body, Sprache, Titel aus der ersten h1 oder None)."""
+    language = language if language in SUPPORTED_LANGUAGES else detect_language(md_content)
+    parser = _parser(language)
+    env: dict = {}
+    tokens = parser.parse(md_content, env)
+    body = parser.renderer.render(tokens, parser.options, env)
+    return body, language, _first_h1(tokens)
+
+
+def _build_html(body: str, title: str, language: str, config: PDFConfig) -> str:
     footer_parts = []
     if config.show_date:
-        footer_parts.append(f'<p>Generiert am {config.format_date()}</p>')
+        footer_parts.append(f"<p>Generiert am {config.format_date(language)}</p>")
     if config.show_branding:
         footer_parts.append('<p class="tagline"><strong>md2PDF</strong></p>')
-    
-    footer_html = '\n        '.join(footer_parts)
-    
+
+    footer_html = "\n        ".join(footer_parts)
+
     return f"""<!DOCTYPE html>
-<html lang="{config.language}">
+<html lang="{language}">
 <head>
     <meta charset="UTF-8">
     <title>{html.escape(title)}</title>
 </head>
 <body>
-    {html_body}
+    {body}
     <div class="document-footer">
         {footer_html}
     </div>
@@ -150,10 +297,11 @@ def markdown_to_pdf(
     from url_fetcher import SafeURLFetcher
 
     config = config or PDFConfig()
-    title = title or _extract_title(md_content)
+    body, language, h1_title = render_markdown(md_content, config.language)
+    title = title or h1_title or "Document"
     fetcher = SafeURLFetcher()
 
-    html_content = _build_html(md_content, title, config)
+    html_content = _build_html(body, title, language, config)
 
     stylesheets = []
 

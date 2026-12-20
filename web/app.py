@@ -4,7 +4,8 @@ md2PDF Web - Flask Backend
 API für Markdown zu PDF Konvertierung.
 
 API-Vertrag (produktiv genutzt von TypeGodWeb und SNOption, siehe AGENTS.md):
-    POST /export   JSON {"markdown": str, "filename"?: str, "font"?: str, "size"?: int}
+    POST /export   JSON {"markdown": str, "filename"?: str, "font"?: str, "size"?: int,
+                         "lang"?: "de" | "en"  (ohne Angabe: automatisch erkannt)}
                    -> 200 application/pdf als Anhang "<filename>.pdf"
     GET  /health   -> 200 {"status": "ok", ...}
 Änderungen daran nur rückwärtskompatibel (neue optionale Felder, neue Routen).
@@ -15,10 +16,9 @@ import os
 import time
 from io import BytesIO
 
-import markdown
 from flask import Flask, jsonify, render_template, request, send_file
 
-from converter import PDFConfig, markdown_to_pdf
+from converter import SUPPORTED_LANGUAGES, PDFConfig, markdown_to_pdf, render_markdown
 
 logging.basicConfig(
     level=os.environ.get("LOG_LEVEL", "INFO").upper(),
@@ -74,6 +74,11 @@ def _parse_size(value) -> int:
     return max(MIN_SIZE, min(MAX_SIZE, size))
 
 
+def _parse_language(value):
+    """'de'/'en' oder None (= automatisch erkennen)."""
+    return value if isinstance(value, str) and value in SUPPORTED_LANGUAGES else None
+
+
 def _parse_filename(value) -> str:
     if not isinstance(value, str):
         return DEFAULT_FILENAME
@@ -101,10 +106,8 @@ def index():
 def preview():
     """Generiert HTML-Vorschau aus Markdown."""
     data = _read_markdown_request()
-    md_converter = markdown.Markdown(
-        extensions=["tables", "fenced_code", "toc", "smarty", "md_in_html"]
-    )
-    return jsonify({"html": md_converter.convert(data["markdown"])})
+    body, _language, _title = render_markdown(data["markdown"], _parse_language(data.get("lang")))
+    return jsonify({"html": body})
 
 
 @app.route("/export", methods=["POST"])
@@ -116,7 +119,9 @@ def export_pdf():
     font_size = _parse_size(data.get("size"))
     filename = _parse_filename(data.get("filename"))
 
-    config = PDFConfig(show_date=False, show_branding=False)
+    config = PDFConfig(
+        language=_parse_language(data.get("lang")), show_date=False, show_branding=False
+    )
 
     extra_css = f"""
         body {{

@@ -10,8 +10,11 @@ fonttools==4.69.1
 gunicorn==27.0.1
 itsdangerous==2.2.0
 Jinja2==3.1.6
-Markdown==3.11.4
+linkify-it-py==2.2.3
+markdown-it-py==4.4.0
 MarkupSafe==3.0.4
+mdit-py-plugins==0.8.0
+mdurl==0.1.2
 pillow==13.0.0
 pycparser==3.12
 pydyf==0.13.0

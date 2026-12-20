@@ -28,7 +28,7 @@ The web editor UI at `/` is rarely used; nearly all traffic is API calls from ot
 Both proxy server-side because the service sends no CORS headers. Neither sends auth.
 
 **Contract:**
-- `POST /export`, JSON `{ markdown: string, filename?: string, font?: string, size?: int }` → `200 application/pdf`, attachment `<filename>.pdf`. Missing or empty `markdown` → empty PDF (200), not an error.
+- `POST /export`, JSON `{ markdown: string, filename?: string, font?: string, size?: int, lang?: "de" | "en" }` → `200 application/pdf`, attachment `<filename>.pdf`. Missing or empty `markdown` → empty PDF (200), not an error. Without `lang` the language is detected from the text (quotes + hyphenation).
 - `GET /health` → `200 {"status": "ok"}` (Railway healthcheck).
 - Domain `md2pdf.hayone.dev`.
 
@@ -84,7 +84,7 @@ Railway's new Infrastructure as Code (`.railway/railway.ts`, `railway config …
 
 `web/` layout:
 - `app.py`: Flask routes, request validation, logging
-- `converter.py`: Markdown → HTML → PDF (Python-Markdown + WeasyPrint)
+- `converter.py`: Markdown → HTML → PDF. markdown-it-py (CommonMark + GFM tables, task lists, strikethrough, footnotes, linkify, heading ids) plus own token rules: executive-summary box, bibliography entries, dashes/ellipsis, task checkboxes. `render_markdown()` serves both `/preview` and the PDF.
 - `url_fetcher.py`: `SafeURLFetcher`, the only way WeasyPrint may load external resources
 - `pdf_style.css`: PDF layout; `templates/`, `static/`: web editor
 - `tests/`: pytest (contract, validation, security)
@@ -107,6 +107,13 @@ Then rebuild the test stage and compare rendered PDFs old vs new (e.g. `pdftoppm
 
 ## Key Decisions
 
+**2026-12-20: CommonMark rendering (step 2 of modernization)**
+- Replaced Python-Markdown with markdown-it-py. Before, typical LLM Markdown rendered wrong: lists directly after a paragraph became running text with dashes, 2-space nested lists flattened, `- [ ]` tasks merged into ordered lists, no `~~strike~~`/footnotes/bare-URL links, and the executive-summary box showed raw Markdown. Verified with real TypeGod notes and SNOption profiles (before/after PDFs reviewed by the owner).
+- Executive summary and bibliography are now token rules on the parsed document (no longer triggered inside code blocks); the bibliography uses CSS classes instead of heading ids.
+- Language detection (`de` default, `en` when clearly English) sets quotes („…“ vs “…”) and `<html lang>` for hyphenation; optional `lang` request field overrides it.
+- Kept from before: raw HTML allowed, `--`/`---`/`...` typography. Not adopted: `(c)`→© replacements (would hit enumerations like "(a), (b), (c)").
+- Heading ids are GitHub-style (`#übersicht`, `#1-management-summary--elevator-pitch`), so internal links written for GitHub work.
+
 **2026-12-20: Hardening pass (step 1 of modernization)**
 - Fixed arbitrary file read / SSRF: Markdown allows raw HTML, and WeasyPrint's default fetcher loaded `file://` and internal URLs, so `<a rel="attachment" href="file:///etc/passwd">` embedded server files in the PDF. `SafeURLFetcher` now allows only `data:` and `http(s)` to public IPs, validated at connect time and on every redirect, with size (10 MB), count (50) and timeout (10 s) limits. Public images still render.
 - `font` is whitelisted and `size` clamped to an int (6–24): both were interpolated into CSS unchecked (CSS injection → SSRF).
@@ -121,12 +128,10 @@ Then rebuild the test stage and compare rendered PDFs old vs new (e.g. `pdftoppm
 ## Known Issues / Roadmap
 
 Planned next (agreed order: harden → rendering quality → cleanup → features):
-1. **Rendering quality:** Python-Markdown is not CommonMark/GFM. Lists directly after a paragraph, 2-space nested lists, task lists and `~~strike~~` render wrong, and `smarty` produces English quotes in German text. Typical LLM-generated Markdown is affected. A parser switch (e.g. markdown-it-py) changes PDF output for consumers: show before/after PDFs to the owner first.
-2. Web preview uses a different pipeline than the PDF and injects server HTML via `innerHTML` (self-XSS only).
-3. Executive-summary/bibliography regexes also match inside code blocks.
-4. Web UI font menu: Georgia and Palatino both fall back to Noto Serif in the container.
-5. Web UI loads Google Fonts (GDPR concern in Germany).
-6. Mac app has its own diverging copy of `converter.py`/`pdf_style.css`.
+1. Web preview injects server HTML via `innerHTML` (self-XSS only; same pipeline as the PDF since step 2).
+2. Web UI font menu: Georgia and Palatino both fall back to Noto Serif in the container.
+3. Web UI loads Google Fonts (GDPR concern in Germany).
+4. Mac app has its own diverging copy of `converter.py`/`pdf_style.css`.
 
 ---
 
@@ -134,5 +139,6 @@ Planned next (agreed order: harden → rendering quality → cleanup → feature
 
 - Every WeasyPrint entry point (`HTML(...)`, `CSS(...)`) must get `url_fetcher=SafeURLFetcher()`; otherwise the file-read hole is back. `tests/test_security.py` catches this.
 - Fonts are substitutes: Georgia/Palatino → Noto Serif, Helvetica/Arial → Liberation Sans, Times → Liberation Serif, code → DejaVu Sans Mono. Changing font packages or the base image changes how PDFs look.
+- Rendering changes affect every consumer's PDFs. Before deploying parser/CSS changes, render real documents old vs new and compare (`pdftoppm` + `compare -metric AE`); samples: SNOption `dashboard/src/data/vendors.json` (`fullContent`, with the table→list transform from `toPdfMarkdown()` in `App.tsx`) and TypeGod notes.
 - Blocked resources only log a WeasyPrint `ERROR` line and are left out; rendering continues.
 - `railway up` must run from `web/` (that directory is linked; the repo root is not).

@@ -181,16 +181,13 @@ a {
     text-decoration: none;
 }
 
-h2#literaturverzeichnis,
-h2#references,
-h2#bibliography {
+/* Literaturverzeichnis: Klassen setzt converter.py (_bibliography_rule). */
+h2.bibliography-heading {
     page-break-before: always;
     margin-top: 0;
 }
 
-h2#literaturverzeichnis ~ p,
-h2#references ~ p,
-h2#bibliography ~ p {
+p.bibliography-entry {
     font-size: 10pt;
     text-align: left;
     margin-bottom: 12pt;
@@ -205,6 +202,79 @@ h2#bibliography ~ p {
     border-left: 4px solid #0066cc;
     padding: 16pt 20pt;
     margin: 0 0 24pt 0;
+}
+
+/* Aufgabenlisten: - [ ] / - [x] (Checkbox-Spans setzt converter.py) */
+li.task-list-item {
+    list-style: none;
+}
+
+ul.contains-task-list {
+    padding-left: 6pt;
+}
+
+.task-checkbox {
+    display: inline-block;
+    width: 8pt;
+    height: 8pt;
+    margin-right: 5pt;
+    border: 1pt solid #666;
+    border-radius: 1.5pt;
+    vertical-align: -0.5pt;
+    text-align: center;
+}
+
+.task-checkbox.checked {
+    background-color: #333;
+    border-color: #333;
+}
+
+.task-checkbox.checked::after {
+    content: "\2713";
+    color: #fff;
+    font-family: "DejaVu Sans", sans-serif;
+    font-size: 7pt;
+    line-height: 8pt;
+    display: block;
+}
+
+del, s {
+    color: #777;
+}
+
+/* Fußnoten: [^1] im Text, Liste am Dokumentende */
+sup.footnote-ref {
+    font-size: 7pt;
+    line-height: 0;
+}
+
+sup.footnote-ref a {
+    color: #0066cc;
+}
+
+hr.footnotes-sep {
+    margin: 24pt 0 8pt 0;
+    width: 30%;
+    border-top: 1px solid #bbb;
+}
+
+section.footnotes {
+    font-size: 9pt;
+    color: #444;
+    text-align: left;
+}
+
+section.footnotes ol {
+    margin: 0;
+}
+
+section.footnotes p {
+    margin: 0 0 4pt 0;
+}
+
+a.footnote-backref {
+    font-family: "DejaVu Sans", sans-serif;
+    font-size: 8pt;
 }
 
 .document-footer {
