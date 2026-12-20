@@ -36,5 +36,7 @@ COPY . .
 ENV PORT=8080
 EXPOSE 8080
 
-# Gunicorn starten
-CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120 app:app"]
+# Gunicorn: 1 Worker reicht für Einzelnutzung/sporadische Last; weniger RAM als 2 Worker.
+# 2 Threads: parallele kleine Requests (z. B. /health während längerem /export).
+# max-requests: Worker nach vielen PDF-Läufen neu starten (WeasyPrint kann Speicher halten).
+CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 120 --max-requests 200 --max-requests-jitter 50 app:app"]
